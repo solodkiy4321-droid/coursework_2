@@ -1,0 +1,27 @@
+# Локальные настройки и кэш Visual Studio
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# Результаты сборки (.NET / C# / C++)
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+build/
+bld/
+[Bb]uild[Ll]og.*
+
+# Пакеты и временные файлы
+packages/
+*.nupkg
+*.snupkg
+_ReSharper*/
+*.DotSettings.user
+TestResults/
