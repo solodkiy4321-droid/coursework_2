@@ -1,7 +1,6 @@
 #pragma once
 #include <string>
 
-// Класс "Дисциплина" — название + количество записавшихся
 class Discipline {
 public:
     std::string name;

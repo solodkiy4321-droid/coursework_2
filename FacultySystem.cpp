@@ -1,11 +1,30 @@
 #include "FacultySystem.h"
-#include <fstream>
-#include <iostream>
-#include <algorithm>
-#include <iomanip>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QSqlError>
+#include <QVariant>
+#include <QDebug>
 
 FacultySystem::FacultySystem() {
-    loadFromFile();
+    generateTestDataIfEmpty();
+}
+
+bool FacultySystem::connectToDatabase(const std::string& host, int port,
+                                      const std::string& dbName,
+                                      const std::string& user,
+                                      const std::string& password) {
+    QSqlDatabase db = QSqlDatabase::addDatabase("QPSQL");
+    db.setHostName(QString::fromStdString(host));
+    db.setPort(port);
+    db.setDatabaseName(QString::fromStdString(dbName));
+    db.setUserName(QString::fromStdString(user));
+    db.setPassword(QString::fromStdString(password));
+
+    if (!db.open()) {
+        qCritical() << "Ошибка подключения к PostgreSQL:" << db.lastError().text();
+        return false;
+    }
+    return true;
 }
 
 std::string FacultySystem::disciplineName(int idx) {
@@ -16,9 +35,12 @@ std::string FacultySystem::disciplineName(int idx) {
     return names[idx];
 }
 
-void FacultySystem::generateTestData() {
-    // Тестовые данные: 20 студентов, многие выбрали математику,
-    // чтобы проверить правило ">15 -> top-15 by score"
+void FacultySystem::generateTestDataIfEmpty() {
+    QSqlQuery checkQuery("SELECT COUNT(*) FROM students");
+    if (checkQuery.next() && checkQuery.value(0).toInt() > 0) {
+        return;
+    }
+
     struct Row { const char* name; const char* grp; double score; bool m, f, p, e, d; };
     Row rows[] = {
         { "Иванов Иван Иванович","ПО-17",91,1,0,1,0,0 },
@@ -42,127 +64,164 @@ void FacultySystem::generateTestData() {
         { "Белова Анастасия Игоревна","ПО-18",87,0,1,1,1,0 },
         { "Тимофеев Андрей Петрович","ПО-17",74,0,1,0,0,1 }
     };
-    for (auto& r : rows) {
+
+    for (const auto& r : rows) {
         std::array<bool, 5> ch{ { r.m, r.f, r.p, r.e, r.d } };
         addStudent(Student(r.name, r.grp, r.score, ch));
     }
 }
 
-void FacultySystem::addStudent(const Student& s) {
-    students_.push_back(s);
-}
+bool FacultySystem::addStudent(const Student& s) {
+    QSqlDatabase db = QSqlDatabase::database();
+    db.transaction();
 
-void FacultySystem::loadFromFile(const std::string& filename) {
-    std::ifstream f(filename);
-    if (!f.is_open()) {
-        generateTestData();
-        saveToFile(filename);
-        return;
-    }
-    students_.clear();
-    Student s;
-    while (f >> std::ws && std::getline(f, s.fullName)) {
-        f >> s.group >> s.averageScore;
-        for (int i = 0; i < DISC_COUNT; ++i) {
-            int v; f >> v; s.choices[i] = (v != 0);
-        }
-        students_.push_back(s);
-    }
-    f.close();
-    if (students_.empty()) {
-        generateTestData();
-        saveToFile(filename);
-    }
-}
+    QSqlQuery query;
+    query.prepare("INSERT INTO students (full_name, group_name, average_score) "
+                  "VALUES (:name, :grp, :score) RETURNING id");
+    query.bindValue(":name", QString::fromStdString(s.fullName));
+    query.bindValue(":grp", QString::fromStdString(s.group));
+    query.bindValue(":score", s.averageScore);
 
-void FacultySystem::saveToFile(const std::string& filename) const {
-    std::ofstream f(filename);
-    for (const auto& s : students_) {
-        f << s.fullName << '\n'
-            << s.group << ' ' << s.averageScore;
-        for (int i = 0; i < DISC_COUNT; ++i)
-            f << ' ' << (s.choices[i] ? 1 : 0);
-        f << '\n';
-    }
-    f.close();
-}
-
-void FacultySystem::printAll() const {
-    std::cout << std::left
-        << std::setw(32) << "ФИО"
-        << std::setw(8) << "Группа"
-        << std::setw(8) << "Балл";
-    for (int i = 0; i < DISC_COUNT; ++i)
-        std::cout << std::setw(4) << i + 1;
-    std::cout << '\n';
-    std::cout << std::string(32 + 8 + 8 + 4 * DISC_COUNT, '-') << '\n';
-    for (const auto& s : students_) {
-        std::cout << std::left
-            << std::setw(32) << s.fullName
-            << std::setw(8) << s.group
-            << std::setw(8) << s.averageScore;
-        for (int i = 0; i < DISC_COUNT; ++i)
-            std::cout << std::setw(4) << (s.choices[i] ? 1 : 0);
-        std::cout << '\n';
-    }
-}
-
-void FacultySystem::showDisciplineStudents(int x) const {
-    std::vector<Student> chosen;
-    for (const auto& s : students_)
-        if (s.choices[x]) chosen.push_back(s);
-
-    int total = static_cast<int>(chosen.size());
-    std::cout << "\nДисциплина: " << disciplineName(x) << '\n';
-    std::cout << "Всего желающих: " << total << '\n';
-
-    if (total > LIMIT) {
-        std::sort(chosen.begin(), chosen.end(),
-            [](const Student& a, const Student& b) {
-                return a.averageScore > b.averageScore;
-            });
-        chosen.resize(LIMIT);
-        std::cout << "Желающих больше " << LIMIT
-            << ". Отобраны " << LIMIT << " студентов с наибольшим баллом:\n";
-    }
-    else {
-        std::cout << "Список студентов:\n";
+    if (!query.exec() || !query.next()) {
+        db.rollback();
+        return false;
     }
 
-    std::cout << std::left
-        << std::setw(4) << "№"
-        << std::setw(32) << "ФИО"
-        << std::setw(8) << "Группа"
-        << std::setw(8) << "Балл" << '\n';
-    int i = 1;
-    for (const auto& s : chosen) {
-        std::cout << std::left
-            << std::setw(4) << i++
-            << std::setw(32) << s.fullName
-            << std::setw(8) << s.group
-            << std::setw(8) << s.averageScore << '\n';
-    }
-}
+    int studentId = query.value(0).toInt();
 
-void FacultySystem::showPopularity() const {
-    std::vector<Discipline> list;
+    QSqlQuery enrollQuery;
+    enrollQuery.prepare("INSERT INTO enrollments (student_id, discipline_id) VALUES (:sid, :did)");
+
     for (int i = 0; i < DISC_COUNT; ++i) {
-        int c = 0;
-        for (const auto& s : students_) if (s.choices[i]) ++c;
-        list.emplace_back(disciplineName(i), c);
+        if (s.choices[i]) {
+            enrollQuery.bindValue(":sid", studentId);
+            enrollQuery.bindValue(":did", i + 1);
+            if (!enrollQuery.exec()) {
+                db.rollback();
+                return false;
+            }
+        }
     }
-    std::sort(list.begin(), list.end(),
-        [](const Discipline& a, const Discipline& b) {
-            return a.count > b.count;
-        });
-    std::cout << "\nПопулярность дисциплин (по убыванию):\n";
-    std::cout << std::left << std::setw(4) << "№"
-        << std::setw(28) << "Дисциплина"
-        << std::setw(12) << "Записались" << '\n';
-    int i = 1;
-    for (const auto& d : list) {
-        std::cout << std::left << std::setw(4) << i++
-            << std::setw(28) << d.name
-            << std::setw(12) << d.count << '\n';
+
+    return db.commit();
+}
+
+bool FacultySystem::updateStudent(const Student& s) {
+    QSqlDatabase db = QSqlDatabase::database();
+    db.transaction();
+
+    QSqlQuery query;
+    query.prepare("UPDATE students SET full_name = :name, group_name = :grp, average_score = :score WHERE id = :id");
+    query.bindValue(":name", QString::fromStdString(s.fullName));
+    query.bindValue(":grp", QString::fromStdString(s.group));
+    query.bindValue(":score", s.averageScore);
+    query.bindValue(":id", s.id);
+
+    if (!query.exec()) {
+        db.rollback();
+        return false;
     }
+
+    QSqlQuery delQuery;
+    delQuery.prepare("DELETE FROM enrollments WHERE student_id = :id");
+    delQuery.bindValue(":id", s.id);
+    if (!delQuery.exec()) {
+        db.rollback();
+        return false;
+    }
+
+    QSqlQuery enrollQuery;
+    enrollQuery.prepare("INSERT INTO enrollments (student_id, discipline_id) VALUES (:sid, :did)");
+    for (int i = 0; i < DISC_COUNT; ++i) {
+        if (s.choices[i]) {
+            enrollQuery.bindValue(":sid", s.id);
+            enrollQuery.bindValue(":did", i + 1);
+            if (!enrollQuery.exec()) {
+                db.rollback();
+                return false;
+            }
+        }
+    }
+
+    return db.commit();
+}
+
+bool FacultySystem::deleteStudent(int studentId) {
+    QSqlQuery query;
+    query.prepare("DELETE FROM students WHERE id = :id");
+    query.bindValue(":id", studentId);
+    return query.exec();
+}
+
+std::vector<Student> FacultySystem::getAllStudents() const {
+    std::vector<Student> result;
+    QSqlQuery query("SELECT id, full_name, group_name, average_score FROM students ORDER BY id");
+
+    while (query.next()) {
+        Student s;
+        s.id = query.value(0).toInt();
+        s.fullName = query.value(1).toString().toStdString();
+        s.group = query.value(2).toString().toStdString();
+        s.averageScore = query.value(3).toDouble();
+
+        QSqlQuery chQuery;
+        chQuery.prepare("SELECT discipline_id FROM enrollments WHERE student_id = :sid");
+        chQuery.bindValue(":sid", s.id);
+        if (chQuery.exec()) {
+            while (chQuery.next()) {
+                int discId = chQuery.value(0).toInt();
+                if (discId >= 1 && discId <= DISC_COUNT) {
+                    s.choices[discId - 1] = true;
+                }
+            }
+        }
+        result.push_back(s);
+    }
+    return result;
+}
+
+std::vector<Student> FacultySystem::getDisciplineStudents(int discIdx, int& totalCount) const {
+    int discId = discIdx + 1;
+
+    QSqlQuery countQuery;
+    countQuery.prepare("SELECT COUNT(*) FROM enrollments WHERE discipline_id = :did");
+    countQuery.bindValue(":did", discId);
+    totalCount = (countQuery.exec() && countQuery.next()) ? countQuery.value(0).toInt() : 0;
+
+    std::vector<Student> result;
+    QSqlQuery query;
+    query.prepare("SELECT s.id, s.full_name, s.group_name, s.average_score "
+                  "FROM students s "
+                  "JOIN enrollments e ON s.id = e.student_id "
+                  "WHERE e.discipline_id = :did "
+                  "ORDER BY s.average_score DESC "
+                  "LIMIT :lim");
+    query.bindValue(":did", discId);
+    query.bindValue(":lim", LIMIT);
+
+    if (query.exec()) {
+        while (query.next()) {
+            Student s;
+            s.id = query.value(0).toInt();
+            s.fullName = query.value(1).toString().toStdString();
+            s.group = query.value(2).toString().toStdString();
+            s.averageScore = query.value(3).toDouble();
+            result.push_back(s);
+        }
+    }
+    return result;
+}
+
+std::vector<Discipline> FacultySystem::getPopularity() const {
+    std::vector<Discipline> list;
+    QSqlQuery query("SELECT d.name, COUNT(e.student_id) AS cnt "
+                    "FROM disciplines d "
+                    "LEFT JOIN enrollments e ON d.id = e.discipline_id "
+                    "GROUP BY d.id, d.name "
+                    "ORDER BY cnt DESC, d.id ASC");
+
+    while (query.next()) {
+        list.emplace_back(query.value(0).toString().toStdString(), query.value(1).toInt());
+    }
+    return list;
 }

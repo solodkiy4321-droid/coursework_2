@@ -4,33 +4,28 @@
 #include "Student.h"
 #include "Discipline.h"
 
-// Главный класс-менеджер: хранит студентов, работает с файлами,
-// реализует индивидуальное задание
 class FacultySystem {
 public:
     static const int DISC_COUNT = 5;
-    static const int LIMIT = 15; // максимальное число записавшихся
+    static const int LIMIT = 15;
 
     FacultySystem();
 
-    void loadFromFile(const std::string& filename = "students.txt");
-    void saveToFile(const std::string& filename = "students.txt") const;
+    static bool connectToDatabase(const std::string& host, int port,
+                                  const std::string& dbName,
+                                  const std::string& user,
+                                  const std::string& password);
 
-    void addStudent(const Student& s);
-    void printAll() const;
-    int  size() const { return static_cast<int>(students_.size()); }
+    bool addStudent(const Student& s);
+    bool updateStudent(const Student& s);
+    bool deleteStudent(int studentId);
 
-    // Пункт 1 индивидуального задания:
-    // список и общее количество желающих прослушать дисциплину x,
-    // при количестве > 15 — отбор 15 с лучшим средним баллом
-    void showDisciplineStudents(int x) const;
-
-    // Пункт 2: дисциплины по убыванию популярности + число записавшихся
-    void showPopularity() const;
+    std::vector<Student> getAllStudents() const;
+    std::vector<Student> getDisciplineStudents(int discIdx, int& totalCount) const;
+    std::vector<Discipline> getPopularity() const;
 
     static std::string disciplineName(int idx);
 
 private:
-    std::vector<Student> students_;
-    void generateTestData();
+    void generateTestDataIfEmpty();
 };
